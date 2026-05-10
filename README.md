@@ -61,7 +61,7 @@ A confidential healthcare diagnostics provider operating across West Africa proc
 
 | Objective | Outcome |
 |-----------|---------|
-| Extract from PostgreSQL into S3 landing zone | Five tables extracted as partitioned CSV |
+| Extract from PostgreSQL into S3 landing zone | Six tables extracted as partitioned CSV |
 | Transform raw data into optimised Parquet | Typed, cleaned, partitioned by year/month |
 | Enable SQL querying via Athena | Six analytical queries validated |
 | Automate via Airflow | Full DAG orchestration |
@@ -76,11 +76,12 @@ A confidential healthcare diagnostics provider operating across West Africa proc
 │                         SOURCE LAYER                              │
 │                                                                    │
 │   PostgreSQL (Supabase)                                           │
-│   ├── patients                                                     │
-│   ├── lab_results                                                  │
-│   ├── appointments                                                 │
-│   ├── billing                                                      │
-│   └── diagnostic_centers                                          │
+│   ├── patient_table                                                │
+│   ├── center_table                                                 │
+│   ├── appointment_table                                            │
+│   ├── payment_table                                                │
+│   ├── test_table                                                   │
+│   └── test_result_table                                            │
 └───────────────────────────┬──────────────────────────────────────┘
                             │ SQLAlchemy + psycopg2
                             ▼
@@ -120,11 +121,12 @@ A confidential healthcare diagnostics provider operating across West Africa proc
 │                                                                    │
 │   AWS Glue Data Catalog                                           │
 │   Database: healthbridge_catalog                                  │
-│   ├── patients            (8 cols · year/month partitions)       │
-│   ├── lab_results         (8 cols · year/month partitions)       │
-│   ├── appointments        (7 cols · year/month partitions)       │
-│   ├── billing             (7 cols · year/month partitions)       │
-│   └── diagnostic_centers  (6 cols · year/month partitions)      │
+│   ├── patient_table       (8 cols · year/month · created_at)    │
+│   ├── center_table        (5 cols · year/month · created_at)    │
+│   ├── appointment_table (5 cols · year/month · appointment_date) │
+│   ├── payment_table       (6 cols · year/month · payment_date)  │
+│   ├── test_table          (4 cols · year/month · extraction run)│
+│   └── test_result_table   (7 cols · year/month · test_date)    │
 │                                                                    │
 │   Registration: wr.s3.store_parquet_metadata() — synchronous     │
 └───────────────────────────┬──────────────────────────────────────┘
@@ -141,7 +143,7 @@ A confidential healthcare diagnostics provider operating across West Africa proc
 │   ├── Top test categories                                         │
 │   ├── Revenue by diagnostic center                                │
 │   ├── Monthly patient visit trends                                │
-│   ├── Insurance claim analysis                                    │
+│   ├── Payments by method and status                               │
 │   └── Partition filter performance validation                     │
 └──────────────────────────────────────────────────────────────────┘
 ```
@@ -370,7 +372,7 @@ Expected final output:
 | Check | Expected behaviour |
 |-------|--------------------|
 | PostgreSQL == Landing | Must match exactly |
-| Processed <= Landing | May be lower (null PKs dropped) |
+| Landing == Processed (Athena count) | Must match unless you relax the validator; catches stale Glue/Athena counts |
 | Null primary key | Must be zero |
 | Duplicate primary key | Must be zero |
 | Column null percentages | Logged and surfaced for review |
@@ -381,12 +383,12 @@ Expected final output:
 
 | Query | Tables | Purpose |
 |-------|--------|---------|
-| Daily diagnostic volume | `appointments` | Daily patient throughput |
-| Top test categories | `lab_results` | Highest-volume test types |
-| Revenue by center | `billing`, `appointments`, `diagnostic_centers` | Site financial performance |
-| Monthly visit trends | `appointments` | Seasonal patterns |
-| Insurance claim analysis | `billing` | Insured vs direct-pay split |
-| Partition filter test | `lab_results` | Validate partition pruning |
+| Daily diagnostic volume | `appointment_table` | Daily patient throughput |
+| Top test categories | `test_result_table`, `test_table`, `appointment_table` | Highest-volume test types |
+| Revenue by diagnostic center | `payment_table`, `appointment_table`, `center_table` | Site financial performance |
+| Monthly patient visit trends | `appointment_table` | Seasonal patterns (uses `year` / `month` partitions) |
+| Partition filter test | `test_result_table` | Validate partition pruning |
+| Payments by method and status | `payment_table` | Method and status breakdown |
 
 **Confirming partition pruning:** After running the partition filter query, check **Data scanned** in Athena query details. A correctly partitioned table scans only the specified year/month files — not the full table.
 
